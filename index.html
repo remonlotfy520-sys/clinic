@@ -9624,6 +9624,11 @@ $('viewOperationPatientsBtn').onclick = async ()=>{
   $('operationCasesList').innerHTML = '<div class="no-visits">جاري التحميل...</div>';
   await loadOperationCases();
   renderOperationCasesList();
+  { /* يفتح على آخر حالة اتضافت (بالـ CreatedAt) ببياناتها */
+    const ts = c => { try{ return getComparableDate(c.CreatedAt) || 0; }catch(_){ return 0; } };
+    const last = currentCases.slice().sort((x, y) => ts(y) - ts(x))[0];
+    if(last && ts(last) > 0 && $('operationsPatientsView').style.display === 'block') openOperationCaseDetail(last);
+  }
   try{
     if(navigator.onLine !== false){
       const token = await ensureAppsScriptLogin();
@@ -9884,30 +9889,41 @@ function fuColorOf_(k){ // k = 0-based entry index; same phase name => same colo
 }
 function fuTimelineHtml_(){
   if(!FU.weeks.length) return '';
+  const NW = 64, PAD = 10, TAIL = 56, MID = 100, AMP = 28, HW = 7, H = 190;
+  let total = 0; FU.weeks.forEach(d => { total += parseInt(d.dur) || 1; });
+  const W = total * NW + PAD * 2 + TAIL, xc = n => W - PAD - (n - 0.5) * NW, x1 = xc(1), per = NW * 4;
+  const yAt = x => MID - AMP * Math.sin(2 * Math.PI * (x1 - x) / per);
+  const f = p => p[0].toFixed(1) + ',' + p[1].toFixed(1);
+  const xe = xc(total) - 34, cl = [];
+  for(let x = x1 + 24; x >= xe; x -= 4) cl.push([x, yAt(x)]);
+  cl.push([xe, yAt(xe)]);
+  const m = cl.length, Lp = [], Rp = [];
+  for(let i = 0; i < m; i++){
+    const a = cl[Math.max(0, i - 1)], b = cl[Math.min(m - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d;
+    Lp.push([cl[i][0] + nx * HW, cl[i][1] + ny * HW]); Rp.push([cl[i][0] - nx * HW, cl[i][1] - ny * HW]);
+  }
+  const e = cl[m - 1], a2 = cl[m - 2], tx0 = e[0] - a2[0], ty0 = e[1] - a2[1], dd = Math.hypot(tx0, ty0) || 1, tx = tx0 / dd, ty = ty0 / dd, nx = -ty, ny = tx, hb = HW * 2;
+  const road = 'M' + Lp.map(f).join(' L') + ' L' + f([e[0] + nx * hb, e[1] + ny * hb]) + ' L' + f([e[0] + tx * 26, e[1] + ty * 26]) + ' L' + f([e[0] - nx * hb, e[1] - ny * hb]) + ' L' + Rp.slice().reverse().map(f).join(' L') + ' Z';
+  const dash = 'M' + cl.slice(0, m - 2).map(f).join(' L');
   let n = 0, nodes = '';
   FU.weeks.forEach((d, k) => {
     const dur = parseInt(d.dur) || 1, col = fuColorOf_(k), lab = String(d.phase || d.title || '').trim();
     for(let i = 0; i < dur; i++){
-      n++;
-      nodes += `<div class="ftl-node ${n % 2 ? 'up' : 'dn'}${FU.openW === k + 1 ? ' sel' : ''}" data-e="${k + 1}" style="--c:${col}"><div class="ftl-stem"></div><div class="ftl-dot"></div><div class="ftl-ball"><i>${n}</i></div><div class="ftl-lab">${i === 0 ? escapeHtml(lab) : ''}</div></div>`;
+      n++; const y = yAt(xc(n)).toFixed(1);
+      nodes += `<div class="ftl-node${FU.openW === k + 1 ? ' sel' : ''}" data-e="${k + 1}" style="--c:${col};--y:${y}px"><div class="ftl-stem"></div><div class="ftl-ball"><i>${n}</i></div><div class="ftl-lab">${i === 0 ? escapeHtml(lab) : ''}</div></div>`;
     }
   });
   return `<style>
     .ftl-wrap{background:linear-gradient(180deg,#fff,#eef3f2);border:1px solid var(--line);border-radius:14px;overflow-x:auto;margin:6px 0 10px;}
-    .ftl-track{position:relative;display:flex;flex-direction:row;width:max-content;min-width:100%;padding:0 10px;direction:rtl;}
-    .ftl-track::before{content:'';position:absolute;left:0;right:0;top:80px;height:3px;background:#2f3d46;}
-    .ftl-node{position:relative;width:64px;height:160px;flex:0 0 auto;cursor:pointer;}
-    .ftl-dot{position:absolute;left:50%;top:75px;transform:translateX(-50%);width:12px;height:12px;border-radius:50%;background:#2f3d46;border:3px solid var(--c);z-index:2;}
-    .ftl-stem{position:absolute;left:50%;width:2px;background:#2f3d46;transform:translateX(-50%);}
-    .ftl-node.up .ftl-stem{top:46px;height:34px;} .ftl-node.dn .ftl-stem{top:82px;height:34px;}
-    .ftl-ball{position:absolute;left:50%;transform:translateX(-50%);width:40px;height:40px;border-radius:50%;background:#fff;border:3px solid #323f48;display:flex;align-items:center;justify-content:center;z-index:2;transition:transform .15s;}
-    .ftl-node.up .ftl-ball{top:6px;} .ftl-node.dn .ftl-ball{bottom:6px;}
-    .ftl-ball i{font-style:normal;width:30px;height:30px;border-radius:50%;background:var(--c);color:#fff;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;}
-    .ftl-lab{position:absolute;left:0;right:0;text-align:center;font-size:10px;line-height:1.2;color:var(--muted);overflow:hidden;max-height:24px;}
-    .ftl-node.up .ftl-lab{top:52px;} .ftl-node.dn .ftl-lab{top:96px;}
-    .ftl-node.sel .ftl-ball{transform:translateX(-50%) scale(1.18);box-shadow:0 0 0 3px var(--c);}
-    .ftl-node.sel .ftl-dot{background:var(--c);}
-  </style><div class="ftl-wrap" id="fuTl"><div class="ftl-track">${nodes}</div></div>`;
+    .ftl-track{position:relative;display:flex;flex-direction:row;height:${H}px;direction:rtl;}
+    .ftl-track svg{position:absolute;left:0;top:0;direction:ltr;pointer-events:none;}
+    .ftl-node{position:relative;width:${NW}px;height:${H}px;flex:0 0 auto;cursor:pointer;z-index:1;}
+    .ftl-stem{position:absolute;left:50%;width:2px;background:#2f3d46;transform:translateX(-50%);top:calc(var(--y) - 20px);height:13px;}
+    .ftl-ball{position:absolute;left:50%;transform:translateX(-50%);top:calc(var(--y) - 60px);width:42px;height:42px;border-radius:50%;background:#fff;border:3px solid #323f48;display:flex;align-items:center;justify-content:center;transition:transform .15s;}
+    .ftl-ball i{font-style:normal;width:32px;height:32px;border-radius:50%;background:var(--c);color:#fff;font-weight:800;font-size:15px;display:flex;align-items:center;justify-content:center;}
+    .ftl-lab{position:absolute;left:0;right:0;top:calc(var(--y) + 14px);text-align:center;font-size:10px;line-height:1.2;color:var(--muted);overflow:hidden;max-height:26px;}
+    .ftl-node.sel .ftl-ball{transform:translateX(-50%) scale(1.2);box-shadow:0 0 0 3px var(--c);}
+  </style><div class="ftl-wrap" id="fuTl"><div class="ftl-track" style="width:${W}px"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><path d="${road}" fill="#2f3d46"/><path d="${dash}" fill="none" stroke="#fff" stroke-width="1.4" stroke-dasharray="7 6"/></svg>${nodes}</div></div>`;
 }
 function fuTotal_(){ return FU.weeks.reduce((m, x) => m + (parseInt(x.dur) || 1), 0); }
 function fuGrab_(){
