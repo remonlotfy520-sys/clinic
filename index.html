@@ -9866,26 +9866,50 @@ function fuWeeksFrom_(x){
   const out = [];
   for(let i = 1; i <= n; i++){
     const v = map && map[i], ph = phases.find(p => i >= +p.from && i <= +p.to);
-    out.push({ title: (v && v.title) || '', text: (v && v.text) || (ph && ph.text) || '', meds: v && v.meds ? cp(v.meds) : cp(map || i > 1 ? [] : x.meds) });
+    out.push({ title: (v && v.title) || '', phase: (v && v.phase) || (ph && ph.name) || '', text: (v && v.text) || (ph && ph.text) || '', meds: v && v.meds ? cp(v.meds) : cp(map || i > 1 ? [] : x.meds) });
   }
   return out;
 }
 function fuItemsFrom_(x){
   if(Array.isArray(x.items) && x.items.length){
-    return x.items.map(it => ({ title: it.title || '', text: it.text || '', dur: Math.max(1, parseInt(it.dur) || 1), meds: (it.meds || []).map(m => ({ name: m.name || '', instructions: m.instructions || '' })) }));
+    return x.items.map(it => ({ title: it.title || '', phase: it.phase || '', text: it.text || '', dur: Math.max(1, parseInt(it.dur) || 1), meds: (it.meds || []).map(m => ({ name: m.name || '', instructions: m.instructions || '' })) }));
   }
   return fuWeeksFrom_(x).map(w => ({ ...w, dur: 1 }));
 }
-function fuTotal_(){ return FU.weeks.reduce((m, x) => m + (parseInt(x.dur) || 1), 0); }
-async function fuRxMeds_(){
-  if(FU.rxCache) return FU.rxCache;
-  const snap = await getDocs(query(collection(db, 'patients', FU.pid, 'history'), orderBy('CreatedAt', 'desc')));
-  const h = snap.docs.map(d => d.data()).find(x => x.Type === 'rx');
-  if(!h) return null;
-  let rx = null; try{ rx = JSON.parse(h.Content || 'null'); }catch(_){}
-  FU.rxCache = ((rx && rx.medicines) || []).filter(m => m && m.name).map(m => ({ name: m.name, instructions: m.instructions || '' }));
-  return FU.rxCache;
+const FU_COLORS_ = ['#a24fc0','#ff9f1a','#19b3cf','#43b05c','#ff6a3d','#e8579a'];
+function fuColorOf_(k){ // k = 0-based entry index; same phase name => same color
+  const names = []; FU.weeks.forEach(x => { const n = String(x.phase || '').trim(); if(n && !names.includes(n)) names.push(n); });
+  const n = String((FU.weeks[k] || {}).phase || '').trim();
+  return n ? FU_COLORS_[names.indexOf(n) % FU_COLORS_.length] : '#8E8E93';
 }
+function fuTimelineHtml_(){
+  if(!FU.weeks.length) return '';
+  let n = 0, nodes = '';
+  FU.weeks.forEach((d, k) => {
+    const dur = parseInt(d.dur) || 1, col = fuColorOf_(k), lab = String(d.phase || d.title || '').trim();
+    for(let i = 0; i < dur; i++){
+      n++;
+      nodes += `<div class="ftl-node ${n % 2 ? 'up' : 'dn'}${FU.openW === k + 1 ? ' sel' : ''}" data-e="${k + 1}" style="--c:${col}"><div class="ftl-stem"></div><div class="ftl-dot"></div><div class="ftl-ball"><i>${n}</i></div><div class="ftl-lab">${i === 0 ? escapeHtml(lab) : ''}</div></div>`;
+    }
+  });
+  return `<style>
+    .ftl-wrap{background:linear-gradient(180deg,#fff,#eef3f2);border:1px solid var(--line);border-radius:14px;overflow-x:auto;margin:6px 0 10px;}
+    .ftl-track{position:relative;display:flex;flex-direction:row;width:max-content;min-width:100%;padding:0 10px;direction:rtl;}
+    .ftl-track::before{content:'';position:absolute;left:0;right:0;top:80px;height:3px;background:#2f3d46;}
+    .ftl-node{position:relative;width:64px;height:160px;flex:0 0 auto;cursor:pointer;}
+    .ftl-dot{position:absolute;left:50%;top:75px;transform:translateX(-50%);width:12px;height:12px;border-radius:50%;background:#2f3d46;border:3px solid var(--c);z-index:2;}
+    .ftl-stem{position:absolute;left:50%;width:2px;background:#2f3d46;transform:translateX(-50%);}
+    .ftl-node.up .ftl-stem{top:46px;height:34px;} .ftl-node.dn .ftl-stem{top:82px;height:34px;}
+    .ftl-ball{position:absolute;left:50%;transform:translateX(-50%);width:40px;height:40px;border-radius:50%;background:#fff;border:3px solid #323f48;display:flex;align-items:center;justify-content:center;z-index:2;transition:transform .15s;}
+    .ftl-node.up .ftl-ball{top:6px;} .ftl-node.dn .ftl-ball{bottom:6px;}
+    .ftl-ball i{font-style:normal;width:30px;height:30px;border-radius:50%;background:var(--c);color:#fff;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;}
+    .ftl-lab{position:absolute;left:0;right:0;text-align:center;font-size:10px;line-height:1.2;color:var(--muted);overflow:hidden;max-height:24px;}
+    .ftl-node.up .ftl-lab{top:52px;} .ftl-node.dn .ftl-lab{top:96px;}
+    .ftl-node.sel .ftl-ball{transform:translateX(-50%) scale(1.18);box-shadow:0 0 0 3px var(--c);}
+    .ftl-node.sel .ftl-dot{background:var(--c);}
+  </style><div class="ftl-wrap" id="fuTl"><div class="ftl-track">${nodes}</div></div>`;
+}
+function fuTotal_(){ return FU.weeks.reduce((m, x) => m + (parseInt(x.dur) || 1), 0); }
 function fuGrab_(){
   if(!FU || FU.tab !== 'page') return;
   const g = id => { const e = $(id); return e ? e.value : null; };
@@ -9898,6 +9922,7 @@ function fuGrab_(){
     FU.weeks[i] = {
       dur: Math.max(1, Math.min(52, parseInt(box.querySelector('.wd').value) || 1)),
       title: box.querySelector('.wt').value,
+      phase: box.querySelector('.wp').value.trim(),
       text: box.querySelector('.wx').value,
       meds: Array.from(box.querySelectorAll('.fu-md')).map(r => ({ name: r.querySelector('.n').value, instructions: r.querySelector('.x').value }))
     };
@@ -9936,9 +9961,13 @@ function renderFu_(){
     <div class="field"><label>تاريخ بداية المتابعة (الأسبوع 1)</label><input type="date" id="fuStart" value="${escapeHtml(FU.start)}"></div>
     <label style="display:flex;align-items:center;gap:8px;margin:6px 0 4px;cursor:pointer;"><input type="checkbox" id="fuShowFuture" ${FU.showFuture ? 'checked' : ''} style="width:20px;height:20px;"> <span>👁 إظهار تعليمات وأدوية الأسابيع القادمة للمريض <span class="hint" style="display:block;">(لو مش متعلّم: الأسابيع القادمة تفضل رمادية ومقفولة لحد ميعادها)</span></span></label>
     <h2 style="font-size:15px;margin:14px 0 6px;">📅 المتابعات (كل متابعة ليها مدة بالأسابيع، وبتظهر للمريض أسبوع بأسبوع)</h2>
-    ${FU.weeks.map((d, k) => { const w = k + 1, a = FU.weeks.slice(0, k).reduce((m, x) => m + (parseInt(x.dur) || 1), 0) + 1, z = a + (parseInt(d.dur) || 1) - 1;
-      return `<details class="fu-wk opsec-box" data-w="${w}" ${FU.openW === w ? 'open' : ''}>
-        <summary style="cursor:pointer;font-weight:700;">المتابعة ${w} · ${z > a ? 'الأسابيع ' + a + '–' + z : 'الأسبوع ' + a}${d.title ? ' · ' + escapeHtml(d.title) : ''} <span style="font-weight:400;color:var(--muted);font-size:12px;">${d.text ? '📌' : ''}${(d.meds || []).length ? ' 💊' + d.meds.length : ''}</span></summary>
+    ${fuTimelineHtml_()}
+    ${(FU.openW > 0 && FU.weeks[FU.openW - 1]) ? (()=>{ const d = FU.weeks[FU.openW - 1], w = FU.openW, k = w - 1, a = FU.weeks.slice(0, k).reduce((m, x) => m + (parseInt(x.dur) || 1), 0) + 1, z = a + (parseInt(d.dur) || 1) - 1, col = fuColorOf_(k);
+      const phs = []; FU.weeks.forEach(x => { const n = String(x.phase || '').trim(); if(n && !phs.includes(n)) phs.push(n); });
+      return `<div class="fu-wk opsec-box" data-w="${w}" style="--c:${col}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><b>المتابعة ${w} · ${z > a ? 'الأسابيع ' + a + '–' + z : 'الأسبوع ' + a}</b>
+          <button type="button" class="btn btn-ghost" id="fuCloseWk" style="padding:4px 10px;">إغلاق ✕</button></div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:8px;"><label style="font-size:13px;white-space:nowrap;">🎨 المرحلة:</label><input class="wp" type="text" list="fuPhList" value="${escapeHtml(d.phase || '')}" placeholder="اسم المرحلة (مثلاً: تطويل، تكوين عظام) - نفس الاسم = نفس اللون" style="${inp}"><datalist id="fuPhList">${phs.map(n => `<option value="${escapeHtml(n)}">`).join('')}</datalist></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
           <select class="dropdown-add-select wtpl" data-w="${w}" style="flex:1;min-width:150px;">${tplOpts}</select>
           <button type="button" class="btn btn-ghost" data-wtpl-load="${w}">تحميل</button>
@@ -9952,12 +9981,11 @@ function renderFu_(){
           <div style="flex:1;"><input class="n" type="text" value="${escapeHtml(x.name || '')}" placeholder="اسم الدواء" style="${inp}margin-bottom:4px;"><input class="x" type="text" value="${escapeHtml(x.instructions || '')}" placeholder="الجرعة / التعليمات" style="${inp}"></div>
           <button type="button" class="btn btn-outline-red" data-delmd="${w}:${i}" style="padding:6px 10px;">✕</button></div>`).join('')}
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-          <button type="button" class="btn btn-ghost" data-pull="${w}">🔄 سحب الأدوية من آخر روشتة</button>
           <button type="button" class="btn btn-primary" data-pickmd="${w}">💊 اختيار الأدوية</button>
           <button type="button" class="btn btn-primary" data-pickrec="${w}">📌 اختيار التوصيات</button>
           ${w > 1 ? `<button type="button" class="btn btn-ghost" data-copyprev="${w}">📋 نسخ من المتابعة ${w - 1}</button>` : ''}
           <button type="button" class="btn btn-outline-red" data-delwk="${w}">🗑 حذف هذا البند</button></div>
-      </details>`; }).join('')}
+      </div>`; })() : `<div class="hint" style="text-align:center;padding:10px;">👆 اضغط على أي أسبوع في الخط الزمني علشان تعدّله، أو أضف متابعة جديدة.</div>`}
     <div style="margin-bottom:8px;"><select id="fuAddFromTpl" class="dropdown-add-select" style="width:100%;"><option value="">➕ أضف متابعة جديدة من قالب...</option>${wtpls.map((t, i) => `<option value="${i}">${escapeHtml(t.name)}</option>`).join('')}</select></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <button type="button" class="btn btn-ghost" id="fuAddWk" style="flex:1;">➕ متابعة جديدة (فاضية)</button>
@@ -10004,13 +10032,13 @@ function renderFu_(){
   });
   $('fuAddFromTpl').onchange = ()=>{
     const i = $('fuAddFromTpl').value; if(i === '') return;
-    fuGrab_(); FU.weeks.push({ title: '', text: '', dur: 1, meds: [] }); applyTpl(wtpls[+i], FU.weeks.length); FU.openW = FU.weeks.length; renderFu_();
+    fuGrab_(); FU.weeks.push({ title: '', phase: '', text: '', dur: 1, meds: [] }); applyTpl(wtpls[+i], FU.weeks.length); FU.openW = FU.weeks.length; renderFu_();
   };
-  B('fuAddWk').onclick = ()=>{ fuGrab_(); FU.weeks.push({ title: '', text: '', dur: 1, meds: [] }); FU.openW = FU.weeks.length; renderFu_(); };
+  B('fuAddWk').onclick = ()=>{ fuGrab_(); FU.weeks.push({ title: '', phase: '', text: '', dur: 1, meds: [] }); FU.openW = FU.weeks.length; renderFu_(); };
   const carry = $('fuAddWkCarry');
   if(carry) carry.onclick = ()=>{
     fuGrab_(); const prev = FU.weeks[FU.weeks.length - 1];
-    FU.weeks.push({ title: '', text: '', dur: 1, meds: (prev.meds || []).filter(m => String(m.name || '').trim()).map(m => ({ ...m })) });
+    FU.weeks.push({ title: '', phase: prev.phase || '', text: '', dur: 1, meds: (prev.meds || []).filter(m => String(m.name || '').trim()).map(m => ({ ...m })) });
     FU.openW = FU.weeks.length; renderFu_();
     showToast('اتكملت أدوية المتابعة السابقة على الجديدة');
   };
@@ -10018,7 +10046,10 @@ function renderFu_(){
     const w = +b.dataset.delwk; if(!confirm('حذف المتابعة رقم ' + w + '؟ اللي بعدها هيتقدم.')) return;
     fuGrab_(); FU.weeks.splice(w - 1, 1); FU.openW = 0; renderFu_();
   });
-  document.querySelectorAll('#fuBody .fu-wk').forEach(d => d.addEventListener('toggle', ()=>{ if(d.open) FU.openW = +d.dataset.w; else if(FU.openW === +d.dataset.w) FU.openW = 0; }));
+  document.querySelectorAll('#fuBody .ftl-node').forEach(n => n.onclick = ()=>{ fuGrab_(); FU.openW = +n.dataset.e; renderFu_(); const w = document.querySelector('#fuBody .fu-wk'); if(w) w.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+  const cw = $('fuCloseWk'); if(cw) cw.onclick = ()=>{ fuGrab_(); FU.openW = 0; renderFu_(); };
+  document.querySelectorAll('#fuBody .fu-wk .wp, #fuBody .fu-wk .wd').forEach(i => i.addEventListener('change', ()=>{ fuGrab_(); renderFu_(); }));
+  { const tl = $('fuTl'), sn = tl && tl.querySelector('.ftl-node.sel'); if(sn) tl.scrollLeft += sn.getBoundingClientRect().left - tl.getBoundingClientRect().left - tl.clientWidth / 2 + sn.offsetWidth / 2; }
   const wk = w => FU.weeks[w - 1];
   document.querySelectorAll('#fuBody [data-pickrec]').forEach(b => b.onclick = ()=>{
     fuGrab_(); const w = +b.dataset.pickrec;
@@ -10048,17 +10079,7 @@ function renderFu_(){
   });
   document.querySelectorAll('#fuBody [data-copyprev]').forEach(b => b.onclick = ()=>{
     fuGrab_(); const w = +b.dataset.copyprev, pv = wk(w - 1);
-    wk(w).text = pv.text; wk(w).title = pv.title || ''; wk(w).meds = pv.meds.map(m => ({ ...m })); FU.openW = w; renderFu_(); showToast('اتنسخ من المتابعة ' + (w - 1));
-  });
-  document.querySelectorAll('#fuBody [data-pull]').forEach(b => b.onclick = async ()=>{
-    fuGrab_(); const w = +b.dataset.pull; b.disabled = true;
-    try{
-      const m = await fuRxMeds_();
-      if(m === null){ showToast('مفيش روشتة محفوظة للمريض ده', true); }
-      else if(!m.length){ showToast('آخر روشتة مفيهاش أدوية', true); }
-      else{ wk(w).meds = m.map(x => ({ ...x })); showToast('اتسحبت أدوية آخر روشتة للأسبوع ' + w); }
-    }catch(_){ showToast('تعذر سحب الروشتة', true); }
-    FU.openW = w; renderFu_();
+    wk(w).text = pv.text; wk(w).title = pv.title || ''; wk(w).phase = pv.phase || ''; wk(w).meds = pv.meds.map(m => ({ ...m })); FU.openW = w; renderFu_(); showToast('اتنسخ من المتابعة ' + (w - 1));
   });
   B('fuSave').onclick = fuSave_;
   if(exists) B('fuDelete').onclick = fuDelete_;
@@ -10069,9 +10090,9 @@ async function fuSave_(){
   if(!FU.start){ showToast('حدد تاريخ البداية', true); return; }
   const weeks = {}, items = []; let wn = 0;
   FU.weeks.forEach(d => {
-    const it = { title: String(d.title || '').trim(), text: String(d.text || '').trim(), dur: Math.max(1, Math.min(52, parseInt(d.dur) || 1)), meds: (d.meds || []).map(m => ({ name: String(m.name || '').trim(), instructions: String(m.instructions || '').trim() })).filter(m => m.name) };
+    const it = { title: String(d.title || '').trim(), phase: String(d.phase || '').trim(), text: String(d.text || '').trim(), dur: Math.max(1, Math.min(52, parseInt(d.dur) || 1)), meds: (d.meds || []).map(m => ({ name: String(m.name || '').trim(), instructions: String(m.instructions || '').trim() })).filter(m => m.name) };
     items.push(it);
-    for(let i = 0; i < it.dur; i++){ wn++; weeks[wn] = { title: it.title, text: it.text, meds: it.meds.map(m => ({ ...m })) }; }
+    for(let i = 0; i < it.dur; i++){ wn++; weeks[wn] = { title: it.title, phase: it.phase, text: it.text, meds: it.meds.map(m => ({ ...m })) }; }
   });
   const total = wn;
   const btn = $('fuSave'); btn.disabled = true; const orig = btn.textContent; btn.textContent = 'جاري الحفظ...';
