@@ -53,6 +53,14 @@
   .node.fut .ball{ filter:grayscale(1); opacity:.75; }
   .node.fut .lab{ opacity:.6; }
   .node.fut .dot{ background:#aab3b8; border-color:#c9d0d3; }
+  .track::before{ display:none; }
+  .track{ height:265px; }
+  .track svg.road{ position:absolute; left:0; top:0; direction:ltr; pointer-events:none; }
+  .node{ height:265px; z-index:1; }
+  .node .dot{ top:calc(var(--y) - 5px); width:10px; height:10px; border-width:2px; }
+  .node.up .stem, .node.dn .stem{ top:calc(var(--y) - 25px); height:14px; }
+  .node.up .ball, .node.dn .ball{ top:calc(var(--y) - 89px); bottom:auto; }
+  .node.up .lab, .node.dn .lab{ top:calc(var(--y) + 18px); }
   .locked{ text-align:center; padding:18px 6px; color:var(--muted); }
   .locked .lk{ font-size:34px; }
   @keyframes pulse{ 0%{ box-shadow:0 0 0 0 rgba(255,149,0,.55);} 70%{ box-shadow:0 0 0 12px rgba(255,149,0,0);} 100%{ box-shadow:0 0 0 0 rgba(255,149,0,0);} }
@@ -170,6 +178,28 @@ function detailHtml(w){
     ${meds.length ? meds.map(m => `<div class="med"><b>${esc(m.name)}</b>${m.instructions ? `<span>${esc(m.instructions)}</span>` : ''}</div>`).join('') : `<div class="empty" style="padding:6px;">مفيش أدوية مسجلة دلوقتي.</div>`}
   </div>`;
 }
+const NODE_W = 92, TPAD = 18, RMID = 135, RAMP = 40, RHW = 11, RTAIL = 80;
+function roadGeom(total){
+  const W = total * NODE_W + TPAD * 2 + RTAIL;
+  const xc = w => W - TPAD - (w - 0.5) * NODE_W;
+  const per = NODE_W * 4, x1 = xc(1);
+  const yAt = x => RMID - RAMP * Math.sin(2 * Math.PI * (x1 - x) / per);
+  const xs = x1 + 34, xe = xc(total) - 44, L = [], R = [];
+  const f = p => p[0].toFixed(1) + ',' + p[1].toFixed(1);
+  const cl = [];
+  for(let x = xs; x >= xe; x -= 4) cl.push([x, yAt(x)]);
+  cl.push([xe, yAt(xe)]);
+  const n = cl.length;
+  for(let i = 0; i < n; i++){
+    const a = cl[Math.max(0, i - 1)], b = cl[Math.min(n - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1, nx = -dy / d, ny = dx / d;
+    L.push([cl[i][0] + nx * RHW, cl[i][1] + ny * RHW]); R.push([cl[i][0] - nx * RHW, cl[i][1] - ny * RHW]);
+  }
+  const e = cl[n - 1], a = cl[n - 2], dx = e[0] - a[0], dy = e[1] - a[1], d = Math.hypot(dx, dy) || 1, tx = dx / d, ty = dy / d, nx = -ty, ny = tx, hb = RHW * 2;
+  const path = 'M' + L.map(f).join(' L') + ' L' + f([e[0] + nx * hb, e[1] + ny * hb]) + ' L' + f([e[0] + tx * 34, e[1] + ty * 34]) + ' L' + f([e[0] - nx * hb, e[1] - ny * hb]) + ' L' + R.slice().reverse().map(f).join(' L') + ' Z';
+  const dash = 'M' + cl.slice(0, n - 2).map(f).join(' L');
+  const svg = `<svg class="road" width="${W}" height="265" viewBox="0 0 ${W} 265"><path d="${path}" fill="#2f3d46"/><path d="${dash}" fill="none" stroke="#fff" stroke-width="1.6" stroke-dasharray="9 7"/></svg>`;
+  return { W, svg, y: w => yAt(xc(w)) };
+}
 function selectWeek(w, scroll){
   selW = w;
   document.querySelectorAll('.node').forEach(n => n.classList.toggle('sel', +n.dataset.w === w));
@@ -190,12 +220,13 @@ function render(){
     else if(start) head = `<small>${esc(D.title || 'المتابعة')}</small><div class="big">الأسبوع ${cur} من ${total}</div><div class="bar"><i style="width:${Math.round((cur - 1) / total * 100)}%"></i></div>`;
     else head = `<small>${esc(D.title || 'المتابعة')}</small><div class="big">${total} أسبوع</div>`;
     html += `<div class="card lift now">${head}<small>دوس على أي رقم تحت علشان تشوف تعليمات الأسبوع والأدوية 👇</small></div>`;
-    html += `<div class="tlwrap" id="tlwrap"><div class="track">`;
+    const G = roadGeom(total);
+    html += `<div class="tlwrap" id="tlwrap"><div class="track" style="width:${G.W}px">${G.svg}`;
     for(let w = 1; w <= total; w++){
       const ph = phaseOf(phases, w), c = wColor(w), up = w % 2 === 1;
       const ws = start ? new Date(start.getTime() + (w - 1) * 7 * DAY) : null;
       const cls = (up ? 'up' : 'dn') + (start ? (w < cur ? ' past' : (w === cur ? ' cur' : ' fut')) : '');
-      html += `<div class="node ${cls}" data-w="${w}" style="--c:${c}"><div class="stem"></div><div class="dot"></div>
+      html += `<div class="node ${cls}" data-w="${w}" style="--c:${c};--y:${G.y(w).toFixed(1)}px"><div class="stem"></div><div class="dot"></div>
         <div class="ball"><i>${String(w).padStart(2, '0')}</i></div>
         <div class="lab"><b>${esc(wTitle(w) || wPhase(w) || 'الأسبوع ' + w)}</b>${ws ? '<br>' + esc(fmt(ws)) : ''}</div></div>`;
     }
