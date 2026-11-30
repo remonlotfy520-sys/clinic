@@ -142,10 +142,17 @@ function calc(){
   const cur = start ? Math.floor((today - start) / (7 * DAY)) + 1 : 0;
   return { phases, total, start, cur };
 }
+function wPhase(w){ const v = D.weeks && D.weeks[w]; return (v && v.phase) || ''; }
+function wColor(w){
+  const names = []; const tot = Math.max(0, ...Object.keys(D.weeks || {}).map(Number));
+  for(let i = 1; i <= tot; i++){ const n = wPhase(i); if(n && !names.includes(n)) names.push(n); }
+  if(!names.length) return COLORS[(w - 1) % COLORS.length];
+  const n = wPhase(w); return n ? COLORS[names.indexOf(n) % COLORS.length] : '#8E8E93';
+}
 function wTitle(w){ const v = D.weeks && D.weeks[w]; return (v && v.title) || ''; }
 function detailHtml(w){
   const { phases, total, start, cur } = calc();
-  const ph = phaseOf(phases, w), c = COLORS[(w - 1) % COLORS.length];
+  const ph = phaseOf(phases, w), c = wColor(w);
   const ws = start ? new Date(start.getTime() + (w - 1) * 7 * DAY) : null, we = ws ? new Date(ws.getTime() + 6 * DAY) : null;
   if(start && w > cur && !D.showFuture){
     return `<div class="card detail" style="--c:#aab3b8"><div class="dh">الأسبوع ${w}${wTitle(w) ? ' — ' + esc(wTitle(w)) : ''}</div>
@@ -155,6 +162,7 @@ function detailHtml(w){
   const meds = ((wd && wd.meds) ? wd.meds : (D.meds || [])).filter(m => m && m.name);
   return `<div class="card detail" style="--c:${c}">
     <div class="dh">الأسبوع ${w}${wTitle(w) ? ' — ' + esc(wTitle(w)) : ''}</div>
+    ${wPhase(w) ? `<div class="ds" style="color:var(--c);font-weight:700;">المرحلة: ${esc(wPhase(w))}</div>` : ''}
     <div class="ds">${ws ? esc(fmt(ws)) + ' – ' + esc(fmt(we)) : ''}${start && w === cur ? ' · 📍 إحنا هنا دلوقتي' : ''}${start && w < cur ? ' · ✓ خلص' : ''}${start && w > cur ? ' · لسه ما جاش' : ''}</div>
     <h3>📌 التعليمات</h3>
     <div class="txt">${esc((wd && wd.text) ? wd.text : (ph && ph.text ? ph.text : 'مفيش تعليمات إضافية للأسبوع ده.'))}</div>
@@ -184,12 +192,12 @@ function render(){
     html += `<div class="card lift now">${head}<small>دوس على أي رقم تحت علشان تشوف تعليمات الأسبوع والأدوية 👇</small></div>`;
     html += `<div class="tlwrap" id="tlwrap"><div class="track">`;
     for(let w = 1; w <= total; w++){
-      const ph = phaseOf(phases, w), c = COLORS[(w - 1) % COLORS.length], up = w % 2 === 1;
+      const ph = phaseOf(phases, w), c = wColor(w), up = w % 2 === 1;
       const ws = start ? new Date(start.getTime() + (w - 1) * 7 * DAY) : null;
       const cls = (up ? 'up' : 'dn') + (start ? (w < cur ? ' past' : (w === cur ? ' cur' : ' fut')) : '');
       html += `<div class="node ${cls}" data-w="${w}" style="--c:${c}"><div class="stem"></div><div class="dot"></div>
         <div class="ball"><i>${String(w).padStart(2, '0')}</i></div>
-        <div class="lab"><b>${esc(wTitle(w) || 'الأسبوع ' + w)}</b>${ws ? '<br>' + esc(fmt(ws)) : ''}</div></div>`;
+        <div class="lab"><b>${esc(wTitle(w) || wPhase(w) || 'الأسبوع ' + w)}</b>${ws ? '<br>' + esc(fmt(ws)) : ''}</div></div>`;
     }
     html += `</div></div><div id="detail"></div>`;
   }
