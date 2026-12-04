@@ -2602,7 +2602,7 @@ $('addMedicineRowBtn').onclick = ()=>{
 };
 
 /* ---------- مزامنة قوائم الأدوية/الأشعة/التحاليل بين الأجهزة (Firestore: settings/lists) ---------- */
-const LISTS_SYNC_KEYS = ['medCats','medCatsList','radiologyCats','radiologyCatsList','labsCats','labsCatsList','opSecList','opSecMap','fuTemplates','fuWeekTpls','recsCats','recsCatsList'];
+const LISTS_SYNC_KEYS = ['medCats','medCatsList','radiologyCats','radiologyCatsList','labsCats','labsCatsList','opSecList','opSecMap','fuTemplates','fuWeekTpls','recsCats','recsCatsList','diagBank'];
 let listsSyncTimer = null, listsToastShown = false;
 function listsLocalSnapshot_(){ const o = {}; LISTS_SYNC_KEYS.forEach(k => { const v = localStorage.getItem(k); if(v !== null) o[k] = v; }); return o; }
 function listsPush_(){
@@ -10201,6 +10201,62 @@ onAuthStateChanged(auth, u => {
     }, ()=>{});
   }catch(_){}
 });
+
+
+/* ---------- بنك التشخيصات: اقتراح بمجرد كتابة كلمة في أي خانة تشخيص ---------- */
+const DIAG_IDS_ = new Set(['rxDiagnosis','ptDiagnosis','caseDiagnosis','caseEditDiagnosis','mpfDiag','qdDiag','medDiagnosis']);
+function diagBank_(){
+  let b = []; try{ b = JSON.parse(localStorage.getItem('diagBank') || '[]'); }catch(_){}
+  const seen = new Set(), out = [];
+  [...b, ...(DIAGNOSIS_RECS || []).map(d => d.diagnosis), ...(currentCases || []).map(c => c.Diagnosis)].forEach(x => {
+    x = String(x || '').trim(); const k = normalizeArabic(x);
+    if(x && !seen.has(k)){ seen.add(k); out.push(x); }
+  });
+  return out;
+}
+function diagBankAdd_(el){
+  if(!el) return;
+  const lines = String(el.value || '').split(/\n/).map(x => x.trim()).filter(x => x.length >= 3 && x.length <= 90);
+  if(!lines.length) return;
+  let stored = []; try{ stored = JSON.parse(localStorage.getItem('diagBank') || '[]'); }catch(_){}
+  const known = new Set(diagBank_().map(normalizeArabic)); let ch = false;
+  lines.forEach(l => { const k = normalizeArabic(l); if(!known.has(k)){ known.add(k); stored.push(l); ch = true; } });
+  if(ch){ try{ localStorage.setItem('diagBank', JSON.stringify(stored)); }catch(_){} listsSchedulePush_(); }
+}
+let diagBox_ = null, diagEl_ = null;
+function diagHide_(){ if(diagBox_){ diagBox_.remove(); diagBox_ = null; } diagEl_ = null; }
+function diagLineInfo_(el){
+  const v = el.value, pos = (el.selectionStart == null ? v.length : el.selectionStart);
+  const st = v.lastIndexOf('\n', pos - 1) + 1; let en = v.indexOf('\n', pos); if(en < 0) en = v.length;
+  return { st, en, text: v.slice(st, pos) };
+}
+function diagShow_(el){
+  const { text } = diagLineInfo_(el);
+  const words = normalizeArabic(text).split(/\s+/).filter(Boolean);
+  if(!words.length){ diagHide_(); return; }
+  const res = diagBank_().filter(x => { const n = normalizeArabic(x); return words.every(w => n.includes(w)) && n !== words.join(' '); }).slice(0, 8);
+  if(!res.length){ diagHide_(); return; }
+  diagHide_(); diagEl_ = el;
+  const r = el.getBoundingClientRect();
+  const b = document.createElement('div');
+  b.style.cssText = `position:fixed;z-index:99999;left:${Math.max(4, r.left)}px;top:${r.bottom + 2}px;width:${Math.min(r.width, window.innerWidth - 8)}px;max-height:240px;overflow:auto;background:#fff;border:1px solid #cfd8dc;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.18);direction:rtl;`;
+  b.innerHTML = res.map((x, i) => `<div class="dgs" data-i="${i}" style="padding:9px 12px;border-bottom:1px solid #eef1f2;cursor:pointer;font-size:14px;">${escapeHtml(x)}</div>`).join('');
+  b.querySelectorAll('.dgs').forEach(d => {
+    d.addEventListener('mousedown', ev => ev.preventDefault());
+    d.addEventListener('click', () => {
+      const e = diagEl_; if(!e) return; const { st, en } = diagLineInfo_(e), val = res[+d.dataset.i];
+      e.value = e.value.slice(0, st) + val + e.value.slice(en);
+      const np = st + val.length; try{ e.setSelectionRange(np, np); }catch(_){}
+      e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));
+      diagHide_(); e.focus();
+    });
+  });
+  document.body.appendChild(b); diagBox_ = b;
+}
+document.addEventListener('input', ev => { const t = ev.target; if(t && DIAG_IDS_.has(t.id) && ev.isTrusted !== false) diagShow_(t); });
+document.addEventListener('focusout', ev => { const t = ev.target; if(t && DIAG_IDS_.has(t.id)){ diagBankAdd_(t); setTimeout(diagHide_, 150); } });
+document.addEventListener('keydown', ev => { if(ev.key === 'Escape') diagHide_(); });
+window.addEventListener('scroll', diagHide_, true);
 
 $('closeOperationsViewBtn').onclick = ()=>{
   $('operationsPatientsView').style.display = 'none';
