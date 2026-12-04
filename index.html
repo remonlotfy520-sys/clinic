@@ -978,10 +978,6 @@ var n=localStorage.getItem('clinicName');if(n)document.title=n;}catch(e){}})();
                   <div id="vRadiology" class="vnotes-editable" contenteditable="true" dir="ltr" style="min-height:80px;" data-placeholder="الأشعة المطلوبة أو نتائجها..."></div>
                 </div>
                 <div class="field">
-                  <label>رابط أرشيف الأشعة</label>
-                  <input type="text" id="fRadiologyLink" placeholder="https://...">
-                </div>
-                <div class="field">
                   <label>التحاليل</label>
                   <button type="button" class="btn btn-primary list-picker-btn" data-kind="labs" data-target="vLabTests" style="margin-bottom:8px;">🧪 اختيار التحاليل</button>
                   <select id="vLabTestsSelect" class="dropdown-add-select" style="margin-bottom:8px;"></select>
@@ -3133,15 +3129,20 @@ document.querySelectorAll('.list-picker-btn').forEach(btn => btn.onclick = ()=> 
 function renderPresetRxList(){
   const box = $('presetRxList');
   if(!PRESET_PRESCRIPTIONS.length){ box.innerHTML = '<div style="color:#aaa; font-size:13px;">لسه مفيش روشتات جاهزة</div>'; return; }
-  box.innerHTML = PRESET_PRESCRIPTIONS.map((p,i) => `<div class="chip" data-idx="${i}">${escapeHtml(p.name)}</div>`).join('');
-  box.querySelectorAll('.chip').forEach(chip=>{
-    chip.addEventListener('click', async ()=>{
-      if(!currentPatientId || String(currentPatientId).startsWith('temp_')){ showToast('احفظ بيانات المريض الأول', true); return; }
-      const preset = PRESET_PRESCRIPTIONS[chip.dataset.idx];
-      const bodyHtml = preset.medicines.map((m,i) => `<div style="margin-bottom:4px;">${i+1}. ${escapeHtml(m)}</div>`).join('');
-      await exportRxTemplateAsPdf(bodyHtml, 'روشتة-' + preset.name, chip);
-    });
-  });
+  box.className = '';
+  box.innerHTML = `<select id="presetRxSelect" class="dropdown-add-select"><option value="">— اختار روشتة جاهزة —</option>` +
+    PRESET_PRESCRIPTIONS.map((p,i) => `<option value="${i}">${escapeHtml(p.name)}</option>`).join('') + `</select>`;
+  const sel = $('presetRxSelect');
+  sel.onchange = async ()=>{
+    if(sel.value === '') return;
+    const preset = PRESET_PRESCRIPTIONS[sel.value];
+    sel.value = '';
+    if(!currentPatientId || String(currentPatientId).startsWith('temp_')){ showToast('احفظ بيانات المريض الأول', true); return; }
+    const bodyHtml = preset.medicines.map((m,i) => `<div style="margin-bottom:4px;">${i+1}. ${escapeHtml(m)}</div>`).join('');
+    sel.disabled = true;
+    try{ await exportRxTemplateAsPdf(bodyHtml, 'روشتة-' + preset.name, { disabled: false, textContent: '' }); }
+    finally{ sel.disabled = false; }
+  };
 }
 function renderDiagnosisRecsList(){
   const box = $('diagnosisRecsList');
@@ -3688,7 +3689,6 @@ function openPatient(id){
   setCollapsibleState('fNoteHeader', 'fNoteContent', !!p.Note);
   $('fRedFlag').checked = !!p.RedFlag;
   renderChronicDiseaseRows(p.ChronicDiseases || []);
-  $('fRadiologyLink').value = p.RadiologyLink || '';
   $('imagesGoogleDocLink').value = p.GoogleDocLink || '';
   $('opsGoogleDocLink').value = p.GoogleDocLink || '';
   $('imagesGoogleDocPreviewBox').innerHTML = '';
@@ -3848,7 +3848,7 @@ $('newPatientBtn').onclick = ()=>{
   $('fClinicNumber').value = ''; $('fNote').value = ''; $('fRedFlag').checked = false;
   setCollapsibleState('fNoteHeader', 'fNoteContent', false);
   renderChronicDiseaseRows([]);
-  $('fRadiologyLink').value = ''; $('fHasOperation').checked = false;
+  $('fHasOperation').checked = false;
   $('imagesGoogleDocLink').value = ''; $('opsGoogleDocLink').value = '';
   $('imagesGoogleDocPreviewBox').innerHTML = ''; $('opsGoogleDocPreviewBox').innerHTML = '';
   setCollapsibleState('imagesGoogleDocHeader', 'imagesGoogleDocContent', false);
@@ -4163,7 +4163,7 @@ $('addVisitBtn').onclick = async ()=>{
   const labTests = getEditableValue('vLabTests').trim();
   if(!date){ showToast('اختار تاريخ الزيارة', true); return; }
   const data = { VisitDate: date, VisitNotes: notes, Radiology: radiology, LabTests: labTests };
-  const patientFlags = { RadiologyLink: $('fRadiologyLink').value.trim(), HasOperation: $('fHasOperation').checked };
+  const patientFlags = { HasOperation: $('fHasOperation').checked };
   const isEditing = !!editingVisitId;
   const btn = $('addVisitBtn');
   btn.disabled = true; const orig = btn.textContent; btn.textContent = 'جاري الحفظ...';
