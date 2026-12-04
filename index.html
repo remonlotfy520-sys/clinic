@@ -1694,6 +1694,7 @@ var n=localStorage.getItem('clinicName');if(n)document.title=n;}catch(e){}})();
     <button class="tab-bar-btn" data-mgr-tab="labs">التحاليل</button>
     <button class="tab-bar-btn" data-mgr-tab="radiology">الأشعة</button>
     <button class="tab-bar-btn" data-mgr-tab="chronicDiseases">الأمراض المزمنة</button>
+    <button class="tab-bar-btn" data-mgr-tab="diagBank">🩺 بنك التشخيصات</button>
     <button class="tab-bar-btn" data-mgr-tab="services">الخدمات</button>
   </div>
   <div id="mgrContent"></div>
@@ -2598,7 +2599,7 @@ $('addMedicineRowBtn').onclick = ()=>{
 };
 
 /* ---------- مزامنة قوائم الأدوية/الأشعة/التحاليل بين الأجهزة (Firestore: settings/lists) ---------- */
-const LISTS_SYNC_KEYS = ['medCats','medCatsList','radiologyCats','radiologyCatsList','labsCats','labsCatsList','opSecList','opSecMap','fuTemplates','fuWeekTpls','recsCats','recsCatsList','diagBank'];
+const LISTS_SYNC_KEYS = ['medCats','medCatsList','radiologyCats','radiologyCatsList','labsCats','labsCatsList','opSecList','opSecMap','fuTemplates','fuWeekTpls','recsCats','recsCatsList','diagBank','diagBankDel'];
 let listsSyncTimer = null, listsToastShown = false;
 function listsLocalSnapshot_(){ const o = {}; LISTS_SYNC_KEYS.forEach(k => { const v = localStorage.getItem(k); if(v !== null) o[k] = v; }); return o; }
 function listsPush_(){
@@ -10205,23 +10206,44 @@ onAuthStateChanged(auth, u => {
 
 /* ---------- بنك التشخيصات: اقتراح بمجرد كتابة كلمة في أي خانة تشخيص ---------- */
 const DIAG_IDS_ = new Set(['rxDiagnosis','ptDiagnosis','caseDiagnosis','caseEditDiagnosis','mpfDiag','qdDiag','medDiagnosis']);
+function diagLs_(k){ try{ const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; }catch(_){ return []; } }
 function diagBank_(){
-  let b = []; try{ b = JSON.parse(localStorage.getItem('diagBank') || '[]'); }catch(_){}
+  const del = new Set(diagLs_('diagBankDel').map(normalizeArabic));
   const seen = new Set(), out = [];
-  [...b, ...(DIAGNOSIS_RECS || []).map(d => d.diagnosis), ...(currentCases || []).map(c => c.Diagnosis)].forEach(x => {
+  [...diagLs_('diagBank'), ...(DIAGNOSIS_RECS || []).map(d => d.diagnosis), ...(currentCases || []).map(c => c.Diagnosis)].forEach(x => {
     x = String(x || '').trim(); const k = normalizeArabic(x);
-    if(x && !seen.has(k)){ seen.add(k); out.push(x); }
+    if(x && !seen.has(k) && !del.has(k)){ seen.add(k); out.push(x); }
   });
   return out;
 }
+function diagBankSet_(add, remove){
+  const stored = diagLs_('diagBank'), del = diagLs_('diagBankDel');
+  const nk = x => normalizeArabic(String(x || '').trim());
+  if(remove){ const k = nk(remove); const i = stored.findIndex(x => nk(x) === k); if(i >= 0) stored.splice(i, 1); if(!del.some(x => nk(x) === k)) del.push(String(remove).trim()); }
+  if(add){ const k = nk(add); const j = del.findIndex(x => nk(x) === k); if(j >= 0) del.splice(j, 1); if(!stored.some(x => nk(x) === k)) stored.push(String(add).trim()); }
+  try{ localStorage.setItem('diagBank', JSON.stringify(stored)); localStorage.setItem('diagBankDel', JSON.stringify(del)); }catch(_){}
+  listsSchedulePush_();
+}
+function renderDiagBankManager_(q){
+  const box = $('mgrContent'), all = diagBank_();
+  const nq = normalizeArabic(q || '').split(/\s+/).filter(Boolean);
+  const list = all.filter(x => { const n = normalizeArabic(x); return nq.every(w => n.includes(w)); });
+  box.innerHTML = `<div class="exam-card"><h2>🩺 بنك التشخيصات <span style="font-weight:400;font-size:12px;color:var(--muted);">(${all.length})</span></h2>
+    <div style="display:flex;gap:8px;margin-bottom:10px;"><input type="text" id="dbNew" placeholder="تشخيص جديد..." style="flex:1;padding:9px 12px;border-radius:9px;border:1px solid var(--line);font-family:'Tajawal';font-size:13.5px;"><button class="btn btn-primary" id="dbAdd">إضافة</button></div>
+    <input type="text" id="dbSearch" placeholder="🔍 بحث في البنك..." value="${escapeHtml(q || '')}" style="width:100%;margin-bottom:12px;padding:9px 12px;border-radius:9px;border:1px solid var(--line);font-family:'Tajawal';font-size:13.5px;">
+    <div id="dbRows">${list.length ? list.map((v, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 6px;border-bottom:1px solid var(--line);gap:8px;"><span style="flex:1;">${escapeHtml(v)}</span><div style="display:flex;gap:6px;flex-shrink:0;"><button class="btn btn-ghost db-edit" data-i="${i}" style="padding:4px 10px;font-size:12px;">تعديل</button><button class="btn btn-outline-red db-del" data-i="${i}" style="padding:4px 10px;font-size:12px;">حذف</button></div></div>`).join('') : '<div class="no-visits">مفيش تشخيصات</div>'}</div></div>`;
+  $('dbAdd').onclick = ()=>{ const v = $('dbNew').value.trim(); if(!v) return; diagBankSet_(v); showToast('اتضاف ✓'); renderDiagBankManager_(q); };
+  $('dbNew').addEventListener('keydown', e => { if(e.key === 'Enter') $('dbAdd').click(); });
+  $('dbSearch').addEventListener('input', e => { const pos = e.target.selectionStart; renderDiagBankManager_(e.target.value); const n = $('dbSearch'); n.focus(); try{ n.setSelectionRange(pos, pos); }catch(_){} });
+  box.querySelectorAll('.db-edit').forEach(b => b.onclick = ()=>{ const old = list[+b.dataset.i], nv = prompt('عدّل التشخيص:', old); if(!nv || !nv.trim() || nv.trim() === old) return; diagBankSet_(nv.trim(), old); showToast('اتعدّل ✓'); renderDiagBankManager_(q); });
+  box.querySelectorAll('.db-del').forEach(b => b.onclick = ()=>{ const old = list[+b.dataset.i]; if(!confirm(`حذف "${old}" من البنك؟`)) return; diagBankSet_(null, old); showToast('اتحذف ✓'); renderDiagBankManager_(q); });
+}
 function diagBankAdd_(el){
   if(!el) return;
-  const lines = String(el.value || '').split(/\n/).map(x => x.trim()).filter(x => x.length >= 3 && x.length <= 90);
-  if(!lines.length) return;
-  let stored = []; try{ stored = JSON.parse(localStorage.getItem('diagBank') || '[]'); }catch(_){}
-  const known = new Set(diagBank_().map(normalizeArabic)); let ch = false;
-  lines.forEach(l => { const k = normalizeArabic(l); if(!known.has(k)){ known.add(k); stored.push(l); ch = true; } });
-  if(ch){ try{ localStorage.setItem('diagBank', JSON.stringify(stored)); }catch(_){} listsSchedulePush_(); }
+  const known = new Set(diagBank_().map(normalizeArabic));
+  String(el.value || '').split(/\n/).map(x => x.trim()).filter(x => x.length >= 3 && x.length <= 90).forEach(l => {
+    const k = normalizeArabic(l); if(!known.has(k)){ known.add(k); diagBankSet_(l); }
+  });
 }
 let diagBox_ = null, diagEl_ = null;
 function diagHide_(){ if(diagBox_){ diagBox_.remove(); diagBox_ = null; } diagEl_ = null; }
@@ -11373,6 +11395,7 @@ function openListsManagerTab(tab){
   else if(tab === 'labs') renderSimpleListManager('labs', 'التحاليل', LABS_LIST);
   else if(tab === 'radiology') renderSimpleListManager('radiology', 'الأشعة', RADIOLOGY_LIST);
   else if(tab === 'chronicDiseases'){ renderSimpleListManager('chronicDiseases', 'الأمراض المزمنة', CHRONIC_DISEASES_LIST); populateChronicDiseaseSelect(); }
+  else if(tab === 'diagBank') renderDiagBankManager_();
   else if(tab === 'medicines') renderMedicinesManager();
   else if(tab === 'presets') renderPresetsManager();
   else if(tab === 'services') renderServicesManager();
