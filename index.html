@@ -2021,9 +2021,17 @@ import {
   getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
 import {
-  getFirestore, collection, collectionGroup, doc, addDoc, updateDoc, deleteDoc, setDoc, Timestamp,
+  getFirestore, collection, collectionGroup, doc, addDoc as _addDoc, updateDoc as _updateDoc, deleteDoc as _deleteDoc, setDoc as _setDoc, Timestamp,
   getDoc, getDocs, query, orderBy, limit, serverTimestamp, where, onSnapshot, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore.js";
+
+/* توفير حصة Firestore: أي كتابة على patients / operationCases بتعلّم الكاش إنه قديم، والقراءات الكاملة بتتكرر كل 10 دقايق بس */
+const CACHE_TTL_MS_ = 10 * 60 * 1000;
+function _fsDirty_(a){ try{ const p = a[0] && a[0].path; if(typeof p !== 'string') return;
+  if(p.startsWith('patients')){ localStorage.setItem('patientsFetchedAt', '0'); window.__pDirty = true; }
+  if(p.startsWith('operationCases')){ localStorage.setItem('casesFetchedAt', '0'); } }catch(_){} }
+const _fsWrap_ = fn => (...a) => { _fsDirty_(a); return fn(...a); };
+const addDoc = _fsWrap_(_addDoc), updateDoc = _fsWrap_(_updateDoc), deleteDoc = _fsWrap_(_deleteDoc), setDoc = _fsWrap_(_setDoc);
 
 const $ = id => document.getElementById(id);
 
@@ -3361,6 +3369,16 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 const patientsCol = collection(db, "patients");
+let _pSnap = null, _pSnapAt = 0;
+async function getPatientsSnap_(){
+  if(_pSnap && !window.__pDirty && Date.now() - _pSnapAt < CACHE_TTL_MS_) return _pSnap;
+  const snap = await getDocs(patientsCol), docs = [];
+  snap.forEach(d => docs.push({ id: d.id, _d: d.data() }));
+  _pSnap = { size: docs.length, forEach: cb => docs.forEach(x => cb({ id: x.id, data: () => x._d })) };
+  _pSnapAt = Date.now(); window.__pDirty = false;
+  try{ localStorage.setItem('patientsFetchedAt', String(Date.now())); }catch(_){}
+  return _pSnap;
+}
 
 let currentPatientId = null;
 let allPatients = [];
@@ -3580,9 +3598,14 @@ async function loadPatientsList(){
     renderDashboard();
     showOfflineBadge();
     if(navigator.onLine === false) return;
+    if(!window.__pDirty && Date.now() - Number(localStorage.getItem('patientsFetchedAt') || 0) < CACHE_TTL_MS_){
+      hideOfflineBadge();
+      if(!window.__casesLoaded){ window.__casesLoaded = true; loadOperationCases().then(()=>{ renderPatientsList(allPatients); renderDashboard(); }).catch(()=>{}); }
+      return;
+    }
   }
   try{
-    const snap = await getDocs(patientsCol);
+    const snap = await getPatientsSnap_();
     const list = [];
     snap.forEach(d => list.push({ id: d.id, ...d.data() }));
     list.sort((a,b) => getComparableDate(b.UpdatedAt || b.CreatedAt) - getComparableDate(a.UpdatedAt || a.CreatedAt));
@@ -9208,7 +9231,7 @@ async function loadStats(){
     return;
   }
   try{
-    const patSnap = await getDocs(patientsCol);
+    const patSnap = await getPatientsSnap_();
     const patients = []; patSnap.forEach(d => patients.push({ id: d.id, ...d.data() }));
 
     const now = new Date();
@@ -9370,7 +9393,7 @@ async function loadStats(){
 async function mergeDuplicatesByName(name){
   try{
     const normalized = normalizeArabic(name);
-    const patSnap = await getDocs(patientsCol);
+    const patSnap = await getPatientsSnap_();
     const group = [];
     patSnap.forEach(d => { const p = { id: d.id, ...d.data() }; if(normalizeArabic(p.Name) === normalized) group.push(p); });
     if(group.length < 2){ showToast('مفيش تكرار لهذا الاسم', true); return; }
@@ -9455,7 +9478,7 @@ async function loadMessagesPatients(){
     return;
   }
   try{
-    const snap = await getDocs(patientsCol);
+    const snap = await getPatientsSnap_();
     const list = []; snap.forEach(d => list.push({ id: d.id, ...d.data() }));
     allPatientsForMsg = list.filter(p => p.Phone);
     renderMsgPatientsList(allPatientsForMsg);
@@ -10191,16 +10214,20 @@ $('fuInboxBtn').onclick = async ()=>{
     $('fuInboxList').querySelectorAll('.patient-row').forEach(el => el.onclick = ()=>{ $('fuInboxModal').style.display = 'none'; openFu_(el.dataset.pid, el.dataset.chat === '1' ? 'chat' : 'page'); });
   }catch(_){ $('fuInboxList').innerHTML = '<div class="no-visits">تعذر التحميل (راجع قواعد Firestore)</div>'; }
 };
+async function fuUnreadPoll_(){
+  try{
+    const snap = await getDocs(query(collection(db, 'followups'), where('unread', '>', 0)));
+    const rows = snap.docs.map(d => d.data()), n = rows.reduce((a, r) => a + (r.unread || 0), 0), b = $('fuBadge');
+    if(b){ b.textContent = n; b.style.display = n ? '' : 'none'; }
+    if(fuPrevUnread !== null && n > fuPrevUnread && rows.length) showToast('💬 استفسار جديد من ' + (rows[0].name || 'مريض'));
+    fuPrevUnread = n;
+  }catch(_){}
+}
 onAuthStateChanged(auth, u => {
   if(!u || fuGlobalUnsub) return;
-  try{
-    fuGlobalUnsub = onSnapshot(query(collection(db, 'followups'), where('unread', '>', 0)), snap => {
-      const rows = snap.docs.map(d => d.data()), n = rows.reduce((a, r) => a + (r.unread || 0), 0), b = $('fuBadge');
-      if(b){ b.textContent = n; b.style.display = n ? '' : 'none'; }
-      if(fuPrevUnread !== null && n > fuPrevUnread && rows.length) showToast('💬 استفسار جديد من ' + (rows[0].name || 'مريض'));
-      fuPrevUnread = n;
-    }, ()=>{});
-  }catch(_){}
+  fuGlobalUnsub = setInterval(()=>{ if(!document.hidden) fuUnreadPoll_(); }, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && Date.now() - (window.__fuPollAt || 0) > 60000){ window.__fuPollAt = Date.now(); fuUnreadPoll_(); } });
+  window.__fuPollAt = Date.now(); fuUnreadPoll_();
 });
 
 
@@ -10318,7 +10345,7 @@ $('runBackupBtn').onclick = async ()=>{
   btn.disabled = true; const orig = btn.textContent;
   try{
     btn.textContent = 'جاري تجميع البيانات...';
-    const patSnap = await getDocs(patientsCol);
+    const patSnap = await getPatientsSnap_();
     const patients = []; patSnap.forEach(d => patients.push({ id: d.id, ...d.data() }));
 
     const visitsSnap = await getDocs(collectionGroup(db, 'visits'));
@@ -11313,7 +11340,7 @@ async function runClinicNumberMigration(){
   if(navigator.onLine === false){ showToast('الترقيم محتاج نت', true); return; }
   if(!confirm('هيتم إعطاء رقم عيادة تلقائي لكل مريض مالوش رقم حاليًا، بالترتيب الزمني، استكمالًا من P1191. تكمل؟')) return;
   try{
-    const snap = await getDocs(patientsCol);
+    const snap = await getPatientsSnap_();
     const patients = [];
     snap.forEach(d => patients.push({ id: d.id, ...d.data() }));
 
@@ -12241,10 +12268,14 @@ $('deleteOperationCaseBtn').onclick = async ()=>{
 
 async function loadOperationCases(){
   try{
+    if(Date.now() - Number(localStorage.getItem('casesFetchedAt') || 0) < CACHE_TTL_MS_){
+      try{ const c = JSON.parse(localStorage.getItem('cachedCases') || 'null'); if(Array.isArray(c)){ currentCases = c; return; } }catch(_){}
+    }
     const snap = await getDocs(collection(db, "operationCases"));
     currentCases = [];
     snap.forEach(d => currentCases.push({ id: d.id, ...d.data() }));
     currentCases.sort((a,b) => (b.CaseDate || '').localeCompare(a.CaseDate || ''));
+    try{ localStorage.setItem('cachedCases', JSON.stringify(currentCases)); localStorage.setItem('casesFetchedAt', String(Date.now())); }catch(_){}
   }catch(err){ currentCases = []; }
 }
 
