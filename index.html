@@ -3694,9 +3694,13 @@ function normalizeArabic(s){
 }
 
 /* ---------- فتح/إنشاء/حفظ/حذف مريض ---------- */
-function openPatient(id){
+function openPatient(id, _retried){
   const p = allPatients.find(x => x.id === id);
-  if(!p) return;
+  if(!p){
+    /* مريض جديد (مثلاً السكرتيرة لسه مضيفاه) مش في الكاش: نجيب القايمة من جديد ونفتحه */
+    if(!_retried && navigator.onLine !== false){ window.__pDirty = true; try{ localStorage.setItem('patientsFetchedAt', '0'); }catch(_){} loadPatientsList().then(()=> openPatient(id, true)).catch(()=>{}); }
+    return;
+  }
   currentPatientId = id;
   editingHistoryId = null;
   editingHistoryType = null;
