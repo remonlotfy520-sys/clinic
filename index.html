@@ -2279,22 +2279,33 @@ function applyListsData_(data, svcData){
   if(data.dressingTypes && data.dressingTypes.length){ DRESSING_TYPES.length = 0; DRESSING_TYPES.push(...data.dressingTypes); }
   if(svcData && svcData.results) SERVICES_LIST = svcData.results;
 }
-async function tryFetchListsRemote(silent){
+let LISTS_LOADED_ = false, listsPromise_ = null;
+function listsReady_(){ return listsPromise_ || Promise.resolve(); }
+function tryFetchListsRemote(silent){
+  if(listsPromise_ && silent) return listsPromise_;
+  const run = tryFetchListsRemoteImpl_(silent);
+  listsPromise_ = run;
+  run.finally(()=>{ if(listsPromise_ === run) listsPromise_ = null; });
+  return run;
+}
+async function tryFetchListsRemoteImpl_(silent){
   if(!window.__listsCacheApplied){
     window.__listsCacheApplied = true;
-    try{ const c = JSON.parse(localStorage.getItem('listsRemoteCache') || 'null'); if(c && c.data){ applyListsData_(c.data, c.svcData); try{ refreshAllListUi(); }catch(_){} } }catch(_){}
+    try{ const c = JSON.parse(localStorage.getItem('listsRemoteCache') || 'null'); if(c && c.data){ LISTS_LOADED_ = true; applyListsData_(c.data, c.svcData); try{ refreshAllListUi(); }catch(_){} } }catch(_){}
   }
   const maxAttempts = 3;
   for(let attempt = 1; attempt <= maxAttempts; attempt++){
     try{
       const token = await ensureAppsScriptLogin();
-      const res = await fetch(`${APPS_SCRIPT_URL}?action=getLists&token=${encodeURIComponent(token)}`);
-      const data = await res.json();
+      const tk = encodeURIComponent(token);
+      const [data, svcData] = await Promise.all([
+        fetch(`${APPS_SCRIPT_URL}?action=getLists&token=${tk}`).then(r => r.json()),
+        fetch(`${APPS_SCRIPT_URL}?action=getServices&token=${tk}`).then(r => r.json()).catch(()=> ({}))
+      ]);
       if(data.error) throw new Error(data.error);
-      const svcRes = await fetch(`${APPS_SCRIPT_URL}?action=getServices&token=${encodeURIComponent(token)}`);
-      const svcData = await svcRes.json();
       try{ localStorage.setItem('listsRemoteCache', JSON.stringify({ data, svcData })); }catch(_){}
       applyListsData_(data, svcData);
+      LISTS_LOADED_ = true;
       refreshAllListUi();
       if(!silent && attempt > 1) showToast('اتحدّثت القوايم (الأدوية، الأمراض، الروشتات الجاهزة...) ✓');
       return;
@@ -2873,6 +2884,7 @@ function renderMedPicker_(){
 async function openMedPickerCore_(target){
   MED_TARGET_ = target || null;
   await listsPullFast_();
+  if(!LISTS_LOADED_) await Promise.race([listsReady_(), new Promise(r => setTimeout(r, 4000))]);
   const ov = ensureMedPicker_();
   medPickerEdit_ = false; medPickerSel_ = null; medPickerForm_ = null; medPickerQuery_ = '';
   $('medPickerSearch').value = ''; $('medPickerEditBtn').textContent = '✎ تعديل';
@@ -3136,6 +3148,7 @@ function lpRender_(){
 }
 async function lpOpen_(kind, target, onClose){
   await listsPullFast_();
+  if(!LISTS_LOADED_) await Promise.race([listsReady_(), new Promise(r => setTimeout(r, 4000))]);
   LP.kind = kind; LP.target = target; LP.edit = false; LP.sel = null; LP.form = null; LP.query = ''; LP.onClose = onClose || null;
   const ov = lpEnsure_();
   $('lpTitle').textContent = lpCfg_().title; $('lpSearch').value = ''; $('lpEditBtn').textContent = '✎ تعديل';
