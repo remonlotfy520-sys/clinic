@@ -3781,7 +3781,7 @@ function renderPatientsList(list, isSearch){
       return `
       <div class="patient-row" data-id="${p.id}" data-type="case">
         <div>
-          <div class="pname">🩹 ${escapeHtml(p.Name || '—')}</div>
+          <div class="pname">🩹 ${escapeHtml(p.Name || '—')}${p.Diagnosis ? ' - ' + escapeHtml(p.Diagnosis) : ''}</div>
           <div class="pmeta">${escapeHtml(String(p.CaseDate || '').slice(0,10))} ${p.Location ? '· ' + escapeHtml(p.Location) : ''}</div>
         </div>
       </div>`;
@@ -9050,6 +9050,7 @@ function setCachedAppointments(list){
 }
 
 async function loadAppointments(){
+  refreshCalBookings_();
   const cached = getCachedAppointments();
   if(cached.length){ appointmentsData = cached; renderCalendarGrid(); renderAppointmentsFullList(); updateCalendarBadge(); renderDashboard(); }
   if(navigator.onLine === false) return;
@@ -9094,6 +9095,39 @@ function wireAppointmentItemButtons(container){
   });
 }
 
+/* ---------- حجوزات العيادة بتظهر في الكالندر الرئيسي (قراءة فقط - من اتجاه واحد) ---------- */
+let calBookings_ = [];
+function buildBookingCalItemHtml_(b){
+  const col = (typeof BK_TYPE_COLOR !== 'undefined' && BK_TYPE_COLOR[b.type]) || '#777';
+  const st = (typeof BK_STATUS !== 'undefined' && (BK_STATUS[b.status] || BK_STATUS.waiting)) || '';
+  return `<div class="appt-item" style="border-inline-start:5px solid ${col};">
+    <div class="visit-date">📅 حجز عيادة · ${escapeHtml(st)}</div>
+    <div class="visit-notes"><b>${escapeHtml(b.name || '—')}</b> · <span style="background:${col}; color:#fff; border-radius:999px; padding:1px 8px; font-size:12px;">${escapeHtml(b.type || '')}</span>${b.phone ? ' · ' + escapeHtml(b.phone) : ''}${b.note ? ' · ' + escapeHtml(b.note) : ''}</div>
+    ${b.patientId ? `<div style="margin-top:10px;"><button type="button" class="btn btn-ghost bkc-open" data-pid="${escapeHtml(b.patientId)}" style="padding:6px 12px; font-size:12.5px;">فتح ملف المريض</button></div>` : ''}
+  </div>`;
+}
+function wireBookingItems_(container){
+  container.querySelectorAll('.bkc-open').forEach(btn => btn.onclick = ()=>{
+    if(!btn.dataset.pid) return;
+    $('calendarView').style.display = 'none';
+    openBookedPatient(btn.dataset.pid);
+  });
+}
+async function refreshCalBookings_(){
+  if(navigator.onLine === false) return;
+  try{
+    const y = calCurrentMonth.getFullYear(), m = String(calCurrentMonth.getMonth() + 1).padStart(2, '0');
+    const [s1, s2] = await Promise.all([
+      getDocs(query(collection(db, 'bookings'), where('date', '>=', `${y}-${m}-01`), where('date', '<=', `${y}-${m}-31`))),
+      getDocs(query(collection(db, 'bookings'), where('date', '>=', localDateStr())))
+    ]);
+    const map = new Map();
+    [s1, s2].forEach(sn => sn.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() })));
+    calBookings_ = bkSort([...map.values()]);
+    renderCalendarGrid(); renderAppointmentsFullList();
+  }catch(_){ /* بنكمل من غير الحجوزات */ }
+}
+
 function renderCalendarGrid(){
   const year = calCurrentMonth.getFullYear();
   const month = calCurrentMonth.getMonth();
@@ -9114,6 +9148,7 @@ function renderCalendarGrid(){
     if(!d) return;
     apptCountByDate[d] = (apptCountByDate[d] || 0) + 1;
   });
+  calBookings_.forEach(b=>{ if(b.date) apptCountByDate[b.date] = (apptCountByDate[b.date] || 0) + 1; });
 
   const todayStr = new Date().toISOString().slice(0,10);
   let cells = [];
@@ -9154,27 +9189,31 @@ function renderCalDayList(dateStr){
   const box = $('calDayList');
   if(!dateStr){ box.innerHTML = '<div class="no-visits">دوس على يوم عشان تشوف مواعيده</div>'; return; }
   const items = appointmentsData.filter(a => String(a.AppointmentDate || '').slice(0,10) === dateStr);
-  if(!items.length){ box.innerHTML = `<div class="no-visits">مفيش مواعيد في ${escapeHtml(dateStr)}</div>`; return; }
-  box.innerHTML = `<div class="appt-date-header">${escapeHtml(dateStr)}</div>` + items.map(a => buildAppointmentItemHtml(a)).join('');
+  const bks = calBookings_.filter(b => b.date === dateStr);
+  if(!items.length && !bks.length){ box.innerHTML = `<div class="no-visits">مفيش مواعيد في ${escapeHtml(dateStr)}</div>`; return; }
+  box.innerHTML = `<div class="appt-date-header">${escapeHtml(dateStr)}</div>` + items.map(a => buildAppointmentItemHtml(a)).join('') + bks.map(b => buildBookingCalItemHtml_(b)).join('');
   wireAppointmentItemButtons(box);
+  wireBookingItems_(box);
 }
 
 function renderAppointmentsFullList(){
   const box = $('appointmentsFullList');
-  if(!appointmentsData.length){ box.innerHTML = '<div class="no-visits">لسه مفيش مواعيد مسجلة</div>'; return; }
-  const grouped = {}; const order = [];
-  appointmentsData.forEach(a=>{
-    const d = String(a.AppointmentDate || '').slice(0,10) || 'بدون تاريخ';
-    if(!grouped[d]){ grouped[d] = []; order.push(d); }
-    grouped[d].push(a);
-  });
+  const bks = calBookings_.filter(b => b.date >= localDateStr());
+  if(!appointmentsData.length && !bks.length){ box.innerHTML = '<div class="no-visits">لسه مفيش مواعيد مسجلة</div>'; return; }
+  const grouped = {};
+  const slot = d => grouped[d] || (grouped[d] = { a: [], b: [] });
+  appointmentsData.forEach(a => slot(String(a.AppointmentDate || '').slice(0,10) || 'بدون تاريخ').a.push(a));
+  bks.forEach(b => slot(b.date).b.push(b));
+  const order = Object.keys(grouped).sort((x, y) => x === 'بدون تاريخ' ? 1 : y === 'بدون تاريخ' ? -1 : x.localeCompare(y));
   let html = '';
   order.forEach(d=>{
     html += `<div class="appt-date-header">${escapeHtml(d)}</div>`;
-    grouped[d].forEach(a => { html += buildAppointmentItemHtml(a); });
+    grouped[d].a.forEach(a => { html += buildAppointmentItemHtml(a); });
+    grouped[d].b.forEach(b => { html += buildBookingCalItemHtml_(b); });
   });
   box.innerHTML = html;
   wireAppointmentItemButtons(box);
+  wireBookingItems_(box);
 }
 
 function startEditAppointment(appt){
@@ -9303,10 +9342,12 @@ document.querySelectorAll('[data-cal-view]').forEach(btn=>{
 $('calPrevMonthBtn').onclick = ()=>{
   calCurrentMonth = new Date(calCurrentMonth.getFullYear(), calCurrentMonth.getMonth()-1, 1);
   renderCalendarGrid();
+  refreshCalBookings_();
 };
 $('calNextMonthBtn').onclick = ()=>{
   calCurrentMonth = new Date(calCurrentMonth.getFullYear(), calCurrentMonth.getMonth()+1, 1);
   renderCalendarGrid();
+  refreshCalBookings_();
 };
 
 $('viewCalendarBtn').onclick = ()=>{
@@ -9893,7 +9934,7 @@ function opDiagLine_(id){
   const c = (currentCases || []).find(x => String(x.id).trim() === id);
   if(c) return c.Diagnosis || '';
   const i = OPSEC_INFO[id]; if(!i) return '';
-  return [i.diag, i.op].filter(Boolean).join(' · ');
+  return i.diag || i.op || '';
 }
 function opSecBar_(){
   const bar = $('opSecBar'), panel = $('opSecPanel'); if(!bar || !panel) return;
@@ -9957,15 +9998,14 @@ function opSecRefresh_(){
   if(OPSEC_CUR !== '__all' && OPSEC_CUR !== '__none' && !list.includes(OPSEC_CUR)) OPSEC_CUR = '__all';
   opSecRows_().forEach(row => {
     const id = String(row.dataset.id).trim(), cur = opSecsOf_(id);
-    row.querySelectorAll('.op-sec-chips, .op-diag').forEach(x => x.remove());
-    const meta = row.querySelector('.pmeta');
+    row.querySelectorAll('.op-sec-chips, .op-diag, .op-diag-inline').forEach(x => x.remove());
+    const nm = row.querySelector('.pname');
     const dl = opDiagLine_(id);
-    if(meta && dl){
-      const d = document.createElement('div');
-      d.className = 'op-diag';
-      d.style.cssText = 'font-size:13px;color:var(--ink);margin-top:2px;';
-      d.textContent = '🩺 ' + dl;
-      meta.parentNode.insertBefore(d, meta.nextSibling);
+    if(nm && dl){
+      const d = document.createElement('span');
+      d.className = 'op-diag-inline';
+      d.textContent = ' - ' + dl;
+      nm.appendChild(d);
     }
     const box = document.createElement('div');
     box.className = 'op-sec-chips';
@@ -12747,6 +12787,7 @@ function startBookingsWatch(){
       const waiting = TODAY_BOOKINGS.filter(b => b.status !== 'done').length, bd = $('bookingsBadge');
       if(bd){ bd.textContent = waiting; bd.style.display = waiting ? 'inline-block' : 'none'; }
       try{ renderDashboard(); }catch(_){}
+      if($('calendarView') && $('calendarView').style.display === 'block') refreshCalBookings_();
       if($('bookingsModal') && $('bookingsModal').style.display === 'flex') bookingsRender();
     }, ()=>{ /* مفيش صلاحية أو أوفلاين - بنتجاهل */ });
   }catch(_){}
